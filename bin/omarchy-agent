@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # omarchy:summary=Launch the default coding agent in a terminal
-# omarchy:args=[--inline] [--pick] [--local-model <recipe>] [--agent <id>] [--provider <fireworks|openrouter|deepseek|minimax|synthetic|zai>] [--session <id>|--continue] [--app-id=<app-id>]
+# omarchy:args=[--inline] [--pick] [--local-model <recipe>] [--agent <id>] [--provider <fireworks|openrouter|deepseek|fluence|minimax|synthetic|zai>] [--session <id>|--continue] [--app-id=<app-id>]
 # omarchy:examples=omarchy agent | omarchy agent --inline | omarchy agent --agent codex | omarchy agent --provider fireworks
 
 inline=false
@@ -386,6 +386,24 @@ if [[ -n $provider ]]; then
   provider_id=$provider
   [[ $provider == "fireworks" ]] && provider_id="fireworks-ai"
   provider_models=$(opencode models 2>/dev/null | sed -n "s|^$provider_id/||p")
+  # Fluence is a custom OpenCode gateway. Keep an existing model list;
+  # otherwise discover it for this launch alone, using the saved credential.
+  overlay_json='{}'
+  if [[ $provider == "fluence" && -z $provider_models ]]; then
+    overlay_json='{"providers":{"fluence":{
+      "name":"Fluence",
+      "package":"@opencode/ai/providers/openai-compatible",
+      "env":["FLUENCE_API_KEY"],
+      "settings":{"baseURL":"https://api.fluence.cloud/v1"},
+      "discovery":{"format":"openai"}
+    }}}'
+    provider_models=$(OPENCODE_CONFIG_CONTENT="$overlay_json" opencode models 2>/dev/null | sed -n 's|^fluence/||p')
+    # Never open another provider when discovery fails.
+    if [[ -z $provider_models ]]; then
+      echo "OpenCode found no Fluence models. Check the Fluence key and connection." >&2
+      exit 1
+    fi
+  fi
   # OpenCode keeps the models it used, latest first.
   provider_last=$(jq -r --arg provider "$provider_id" 'first(.recent[]? | select(.providerID == $provider) | .modelID) // empty' \
     "${XDG_STATE_HOME:-$HOME/.local/state}/opencode/model.json" 2>/dev/null)
@@ -412,7 +430,7 @@ if [[ -n $provider ]]; then
 
   if [[ -n $provider_model ]]; then
     # The shared background service never sees the choice, so run a private one.
-    model=$(jq -nc --arg model "$provider_id/$provider_model" '{model: $model}')
+    model=$(jq -c --arg model "$provider_id/$provider_model" '.model = $model' <<<"$overlay_json")
     command=(env "OPENCODE_CONFIG_CONTENT=$model" "${command[@]}" --standalone)
   fi
 fi

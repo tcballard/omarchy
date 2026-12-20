@@ -164,6 +164,8 @@ PROVIDERS = [
   ("minimax-coding-plan", "minimax-pt", "", "minimax", "minimax"),
   ("minimax-cn-coding-plan", "minimax-pt", "", "minimax", "minimax"),
   ("openrouter", "router-pt", "", "openrouter", "openrouter"),
+  ("fluence", "deepseek/flash-pt", "", "fluence", "fluence"),
+  ("fluence-proxy", "other-pt", "", None, None),
   ("google-antigravity", "antigravity-pt", "", "agy", "-"),
   ("google", "antigravity-pt", "", "-", "agy"),
   ("google-vertex", "antigravity-pt", "", "-", "agy"),
@@ -1365,6 +1367,8 @@ wire_api = "responses"
 name = "openrouter"
 base_url = "https://openrouter.ai/api/v1"
 wire_api = "responses"
+[model_providers.gateway]
+base_url = "https://api.fluence.cloud/v1"
 [model_providers.dsk]
 base_url = "https://api.deepseek.com/v1"
 [model_providers.moon]
@@ -1402,6 +1406,7 @@ ROUTES = [
   ("box", "qwen3-coder:30b", "local"),
   ("acme", "acme-coder", None),
   ("gone", "glm-4.5", "zai"),
+  ("gateway", "moonshotai/kimi-k3.1-pro", "fluence"),
 ]
 rollouts = home / ".codex/sessions" / datetime.now().strftime("%Y/%m/%d")
 rollouts.mkdir(parents=True)
@@ -1520,7 +1525,7 @@ from pathlib import Path
 
 # Z.ai's coding endpoint moved off its host above, so that rollout is nobody's now.
 cells = {cell["tag"]: {**cell, "tokens": cell["tokens"] + 40, "owner": None if cell["tag"] == "zr001" else cell["owner"]} for cell in json.load(open(sys.argv[1]))}
-routed = {"zai", "openrouter", "deepseek", "kimi", "qwen", "minimax", "ollama"}
+routed = {"zai", "openrouter", "fluence", "deepseek", "kimi", "qwen", "minimax", "ollama"}
 for cid in sys.argv[3:]:
   if cid not in routed:
     continue

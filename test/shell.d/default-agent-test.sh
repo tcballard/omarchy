@@ -181,6 +181,9 @@ mkdir -p "$provider_bin" "$test_tmp/provider-state/omarchy/agents/usage" "$test_
 cat >"$provider_bin/opencode" <<'SH'
 #!/bin/bash
 if [[ $1 == "models" ]]; then
+  if [[ ${OPENCODE_CONFIG_CONTENT:-} == *"api.fluence.cloud"* && -z ${FAIL_DISCOVERY:-} ]]; then
+    echo "fluence/deepseek/flash"
+  fi
   printf '%s\n' "openrouter/other" "fireworks-ai/accounts/fireworks/models/kimi-k3" "fireworks-ai/accounts/fireworks/models/deepseek-v4p1-flash"
 else
   printf '%s\0' opencode "$@" >"$OMARCHY_TEST_AGENT_INLINE_LOG"
@@ -204,6 +207,17 @@ mapfile -d '' -t launch_args <"$launch_log"
 [[ ${launch_args[*]} == *'"model":"fireworks-ai/accounts/fireworks/models/kimi-k3"'* ]] ||
   fail "agent launcher reopens a provider on the model OpenCode last used there: ${launch_args[*]}"
 pass "agent launcher reopens a provider on the model last used there"
+
+: >"$launch_log"
+PATH="$provider_bin:$PATH" XDG_STATE_HOME="$test_tmp/provider-state" omarchy-agent --provider fluence
+mapfile -d '' -t launch_args <"$launch_log"
+[[ ${launch_args[*]} == *'api.fluence.cloud/v1'*'"model":"fluence/deepseek/flash"'* ]] ||
+  fail "Fluence keeps its discovered gateway and full model id at launch" "${launch_args[*]}"
+: >"$launch_log"
+if FAIL_DISCOVERY=1 PATH="$provider_bin:$PATH" omarchy-agent --provider fluence 2>/dev/null || [[ -s $launch_log ]]; then
+  fail "Fluence never falls back to a model billed elsewhere when discovery fails"
+fi
+pass "Fluence opens its own models only"
 
 # --pick is for callers with nowhere to show an error, where stderr nobody sees
 # would make them look broken. It opens the agents panel to set one up instead.

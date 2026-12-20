@@ -93,7 +93,7 @@ per local coding model added.
   record keeps. Days are the ones the record dates them by (`spend.through`):
   Fireworks counts in UTC days (`spend.utc`), which aren't paired with the
   local days tokens are counted in. Fireworks and OpenRouter with a management key
-  report the account's own figures; DeepSeek, Kimchi, Ollama Cloud, and
+  report the account's own figures; DeepSeek, Fluence, Kimchi, Ollama Cloud, and
   OpenRouter without a management key add up the costs pi and opencode wrote
   beside each reply on this machine, and mark the amount ≈ as an estimate.
   A section with a balance shows the balance alone, without the spend.
@@ -105,7 +105,7 @@ per local coding model added.
   coding plans: OpenCode Go, on the OpenCode sign-in, and MiniMax, Synthetic,
   and Z.ai, which sign in with a key),
   _Use pay as you go_ (Fireworks, OpenCode Zen and Go, and OpenRouter, all
-  run in OpenCode, and More: DeepSeek, then OpenCode's own sign-in for any
+  run in OpenCode, and More: DeepSeek and Fluence, then OpenCode's own sign-in for any
   other provider; every key is checked like Fireworks'), each a
   large mark four across — on mainland China installs (`/etc/omarchy/region` is
   `cn`), _Use a subscription_ offers MiniMax, Z.ai, and Kimi (signing in
@@ -182,6 +182,7 @@ Adding an agent needs no QML changes: ship a collector that follows the contract
 | `zai` | Z.ai's coding-plan monitor endpoint (5-hour session + 7-day weekly), for keys that carry a GLM Coding Plan | pi, omp, and opencode sessions on Z.ai's and Zhipu's providers (`zai`, `zhipu`, pi's `zai-coding-cn`, omp's `zhipu-coding-plan`, opencode's `zhipuai`, `zai-coding-plan` and `zhipuai-coding-plan`; `glm-*` models), plus Claude Code turns sent to Z.ai or answered by a `glm-*` model |
 | `ollama` | Ollama Cloud's balance endpoint (5-hour session + 7-day weekly on a legacy plan, or the monthly included credits), plus any purchased credits left as a balance | pi, omp, and opencode sessions on the `ollama-cloud` provider, plus cloud-tagged models reached through the local daemon's `ollama` provider (Codex `--oss` rollouts included), Codex rollouts on a `model_providers` entry at ollama.com, and Claude Code turns sent to ollama.com or answered by a cloud-tagged model |
 | `minimax` | MiniMax Token Plan API (5-hour session + 7-day weekly) | MiniMax Code's session files under `~/.minimax/v2/sessions`, plus pi, omp, and opencode sessions on a MiniMax provider, and Claude Code turns sent to MiniMax or answered by a `MiniMax-*` model |
+| `fluence` | USD balance from `/v1/account` with account read access | OpenCode and pi/omp on the `fluence` provider, and Claude Code, Codex and MiniMax Code routed to `api.fluence.cloud` |
 | `openrouter` | Prepaid balance from `/credits`, key-limit meter from `/key`, each kept stale past a failed check | opencode and pi/omp sessions on the OpenRouter provider, Kimchi sessions run with `--provider openrouter`, DeepSeek Harness's `openrouter` route, MiniMax Code custom providers at openrouter.ai, and Claude Code turns sent to OpenRouter, with or without a key, or the `/activity` billing API with a management key |
 | `deepseek` | Live prepaid balance from `GET https://api.deepseek.com/user/balance`, kept stale past a failed check, and the last 30 days' spend from the costs pi and opencode wrote beside each reply (an estimate, this machine only) | pi/omp session files (profiles included) whose assistant messages ran on the deepseek provider, opencode sessions on a deepseek provider, DeepSeek Harness (`dsh`) session logs on its DeepSeek routes, and Claude Code turns sent to DeepSeek or answered by a `deepseek-*` model |
 | `fireworks` | The last 30 days' spend, a bar a day, or this month's against the monthly cap when the account's tier sets one, and the rate-limit tier as the plan; kept stale past a failed check | Fireworks billing API, grouped by day and model for the last 30 days, cached per key and account |
@@ -325,6 +326,12 @@ Ollama's balance endpoint (`/api/balance`) reports a legacy plan's session and w
 ### MiniMax
 
 MiniMax reads `MINIMAX_API_KEY` first, then the API key or OAuth session saved by MiniMax's own `mmx` CLI if you use it, then the key opencode, pi, or omp stores when MiniMax is signed in there. A key is only ever read from MiniMax's own provider ids, never a look-alike such as a custom gateway. The host follows where the key came from: `mmx`'s own key uses the host `mmx` itself asks (its `base_url`, then its OAuth resource URL, then its region, which `MINIMAX_REGION` overrides), an opencode, pi, or omp key on a `minimax-cn` provider uses the China host, and anything else uses the global `https://api.minimax.io`; `MINIMAX_BASE_URL` overrides them all. The quota request never follows a redirect, so the key stays with MiniMax's host. The windows are the `general` quota's (or the first non-media model's), skipping any model mmx would call not in plan; a window MiniMax marks exhausted reads as full whatever percentage it still carries, and an unlimited one shows no meter. Local stats count MiniMax Code's own sessions under `MINIMAX_DATA_DIR`, `MAVIS_DATA_DIR`, or `~/.minimax` (user messages as prompts, assistant replies as tokens), only replies on MiniMax's own routes (`minimax` and `minimax_api`) and the prompts they answered; a reply on one of MiniMax Code's custom providers (`custom_provider:<name>`, its Z.AI and OpenRouter presets included) is billed by whoever runs that provider's `options.baseURL` in `config.yaml`, so it counts here at MiniMax's own host, under Z.ai, Ollama Cloud, DeepSeek, Kimi or OpenRouter at theirs, under Local models on this machine or the LAN, and nowhere for a gateway that can't be placed or a provider gone from the config (the current config decides for every earlier reply too). pi, omp, and opencode sessions on a MiniMax provider count too. Without a key the panel still shows that local usage and waits for one to show the limits.
+
+### Fluence
+
+Choose **Use pay as you go → More → Fluence**. The panel checks the key with [Fluence](https://inference.fluence.cloud/docs) at `GET /v1/key` and saves it in OpenCode. Opening the provider uses your existing `fluence` models or asks OpenCode to discover them at `https://api.fluence.cloud/v1` for that session. It leaves your config files alone.
+
+The collector reads `FLUENCE_API_KEY` first, then OpenCode's active credential or legacy auth file, then pi or omp. The optional `account:read` permission enables the balance. A failed refresh keeps the last good balance for that key marked stale. Local usage counts even without a key. A DeepSeek or Kimi reply through Fluence counts here once, under the gateway that billed it.
 
 ### OpenRouter
 

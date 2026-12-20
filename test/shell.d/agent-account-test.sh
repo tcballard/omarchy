@@ -712,6 +712,33 @@ grep -q "Fireworks is ready" "$notifications" && ! grep -q "OpenCode is ready" "
   fail "a key's sign-in says the provider is ready, not OpenCode" "$(cat "$notifications")"
 pass "a Fireworks key is saved in OpenCode"
 
+# A Fluence inference key can launch a model without permission to read
+# the workspace balance. A different key must never inherit that balance.
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$SHELL_TEST_DIR" SANDBOX="$test_tmp" python3 - <<'PY'
+import os
+from agent_usage_fixtures import FakeHttp, check, collect, sandbox
+
+sandbox()
+os.environ["FLUENCE_API_KEY"] = "example-inference"
+with FakeHttp({"/v1/key": {"data": {"plan": None}}, "/v1/account": 403}) as http:
+  record = collect("fluence", "--check-key")
+  check("sign-in checks only the Fluence inference key", record["ready"] and http.count == 1
+        and http.requests[0]["url"] == "https://api.fluence.cloud/v1/key"
+        and http.requests[0]["headers"]["authorization"] == "Bearer example-inference")
+  record = collect("fluence", "--force")
+  check("restricted Fluence keys stay signed in", record["usageStatusText"] == "Balance unavailable")
+with FakeHttp({"/v1/account": {"balance_nano": 1_250_000_000, "bonus_balance_nano": 250_000_000}}):
+  record = collect("fluence", "--force")
+  check("Fluence's USD total already includes the bonus", record["balance"]["remaining"] == 1.25)
+with FakeHttp({"/v1/account": {"balance_nano": False}}):
+  record = collect("fluence", "--force")
+  check("an unreadable balance keeps the last one stale", record["limitsStale"] and record["balance"]["remaining"] == 1.25)
+os.environ["FLUENCE_API_KEY"] = "different"
+with FakeHttp(mode=401):
+  check("a refused Fluence key cannot be imported", collect("fluence", "--check-key")["usageStatusText"] == "Sign-in expired")
+  check("another key gets no cached balance", not collect("fluence").get("balance"))
+PY
+
 # Removing a key's sign-in logs out each of the provider's OpenCode
 # credentials, and only those.
 remove_bin="$test_tmp/remove-bin"

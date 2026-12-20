@@ -1,0 +1,157 @@
+#!/usr/bin/python3
+# omarchy:summary=Print the Fluence usage record as JSON
+# omarchy:args=[--force] [--limits-only] [--check-key]
+# omarchy:hidden=true
+"""Collect local Fluence usage and, when permitted, the account's USD balance."""
+
+import argparse
+import os
+import sys
+import urllib.request
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.environ["OMARCHY_PATH"], "shell", "plugins", "agents"))
+from collectors import (  # noqa: E402
+  HttpError,
+  LimitsCache,
+  Stats,
+  base_record,
+  cached_scan,
+  data_home,
+  emit,
+  obj,
+  open_json,
+  opencode_credential_key,
+  opencode_db,
+  pi_session_roots,
+  read_json,
+  routed_match,
+  routed_sources,
+  scan_max_age,
+  scan_opencode,
+  scan_pi_sessions,
+  scan_routed,
+  warn,
+)
+
+PROVIDER = "fluence"
+API = "https://api.fluence.cloud/v1"
+
+
+def billed_here(provider: str, model: str, entry: dict) -> bool:
+  # The gateway bills the reply even when the model names another lab.
+  return provider == PROVIDER
+
+
+def scan(reuse: bool) -> tuple[dict, bool]:
+  stats = Stats()
+  complete = True
+  for rows, read in (
+    scan_opencode(['fluence"'], billed_here),
+    scan_pi_sessions(r'"provider"\s*:\s*"fluence"', billed_here),
+    scan_routed(PROVIDER, reuse),
+  ):
+    complete = complete and read
+    for row in rows:
+      stats.add_row(row, row.model.rsplit("/", 1)[-1] or PROVIDER)
+  return stats.snapshot_with_spend(), complete
+
+
+def api_key() -> str:
+  key = os.environ.get("FLUENCE_API_KEY", "").strip() or opencode_credential_key(PROVIDER)
+  if key:
+    return key
+  pi = os.environ.get("PI_CODING_AGENT_DIR", "").strip()
+  for directory in (
+    data_home() / "opencode",
+    Path(pi).expanduser() if pi else Path.home() / ".pi" / "agent",
+    Path.home() / ".omp" / "agent",
+  ):
+    key = obj(read_json(directory / "auth.json").get(PROVIDER)).get("key")
+    if isinstance(key, str) and key.strip() and not key.strip().startswith(("!", "$")):
+      return key.strip()
+  return ""
+
+
+def get(path: str, key: str) -> dict:
+  request = urllib.request.Request(API + path, headers={"Authorization": "Bearer " + key, "Accept": "application/json"})
+  return obj(open_json(request))
+
+
+def check_key(key: str) -> dict:
+  # /key needs only inference permission. Never require account:read for sign-in.
+  record = base_record(PROVIDER, "Fluence", usageStatusText="Key unavailable")
+  if key:
+    try:
+      if obj(get("/key", key).get("data")):
+        record.update(ready=True, usageStatusText="")
+    except HttpError as error:
+      if error.status == 401:
+        record["usageStatusText"] = "Sign-in expired"
+  return record
+
+
+def add_balance(record: dict, key: str, force: bool) -> None:
+  cache = LimitsCache(PROVIDER, key)
+  balance = obj(cache.data.get("balance"))
+  record["limitsFetchedAt"] = cache.fetched_at
+  if not balance or not cache.fresh(force, allow_empty=True):
+    try:
+      # balance_nano already includes bonus and plan credit. Neither is a
+      # lifetime funded amount, so leave the funded meter empty.
+      nano = get("/account", key).get("balance_nano")
+      if type(nano) is not int:
+        raise HttpError()
+      balance = {"remaining": max(0, nano) / 1_000_000_000, "currency": "USD",
+                 "funded": 0, "spent": 0, "estimated": False}
+      record["limitsFetchedAt"] = cache.save([], only_if_newer=True, balance=balance)
+    except HttpError as error:
+      record["limitsStale"] = bool(balance)
+      if error.status == 401:
+        record.update(usageStatusText="Sign-in expired", authHelpText="Fluence rejected the API key.")
+      else:
+        if not balance:
+          record["usageStatusText"] = "Balance unavailable"
+        record["authHelpText"] = ("Check the Fluence key's account:read permission." if error.status == 403
+                                  else "Could not read the Fluence balance.")
+        if error.transport:
+          record["retryAdvised"] = True
+  if balance:
+    record["balance"] = balance
+    if not record["limitsStale"] and balance.get("remaining") == 0:
+      record["usageStatusText"] = "Out of credits"
+
+
+def collect(max_age: float, force: bool) -> dict:
+  sources = [opencode_db(), *pi_session_roots(), *routed_sources()]
+  stats = cached_scan(PROVIDER, sources, max_age, lambda: scan(max_age > 0), match=routed_match())
+  used = bool(stats.get("totalSessions") or stats.get("modelUsage"))
+  record = base_record(PROVIDER, "Fluence", **stats, ready=used, hasLocalStats=used)
+  key = api_key()
+  if key:
+    record.update(ready=True, tierLabel="Prepaid")
+    add_balance(record, key, force)
+  return record
+
+
+def main() -> int:
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument("--force", action="store_true")
+  parser.add_argument("--limits-only", action="store_true")
+  parser.add_argument("--check-key", action="store_true")
+  args = parser.parse_args()
+  try:
+    if args.check_key:
+      record = check_key(os.environ.get("FLUENCE_API_KEY", "").strip())
+    else:
+      record = collect(scan_max_age(args.force, args.limits_only), args.force)
+  except Exception as error:
+    warn(f"Fluence usage unavailable ({type(error).__name__})")
+    record = base_record(PROVIDER, "Fluence", usageStatusText="Fluence unavailable")
+  emit(record)
+  return 0
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())
